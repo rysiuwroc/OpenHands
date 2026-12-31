@@ -33,6 +33,7 @@ import {
   AutomationRunStatus,
   type Automation,
   type AutomationRun,
+  type ConcurrencyPool,
 } from "#/types/automation";
 
 // Replace the published data source with the widget-themed manifest that
@@ -87,12 +88,17 @@ function mockServiceAccountsEnabled(isServiceAccountsEnabled: boolean) {
 
 vi.mock("#/api/automation-service/automation-service.api", () => ({
   default: {
+    checkHealth: vi.fn(),
     getAutomations: vi.fn(),
     getAutomationRuns: vi.fn(),
     listServerDrafts: vi.fn(),
     getCapabilities: vi.fn(),
     supportsAutomationDrafts: vi.fn(),
-    checkHealth: vi.fn(),
+    supportsConcurrencyPools: vi.fn(),
+    listConcurrencyPools: vi.fn(),
+    createConcurrencyPool: vi.fn(),
+    updateConcurrencyPool: vi.fn(),
+    deleteConcurrencyPool: vi.fn(),
     toggleAutomation: vi.fn(),
     updateAutomation: vi.fn(),
     deleteAutomation: vi.fn(),
@@ -199,6 +205,15 @@ beforeEach(() => {
     (capabilities) =>
       Boolean(capabilities?.features?.includes("automationDrafts")),
   );
+  vi.mocked(AutomationService.supportsConcurrencyPools).mockReset();
+  vi.mocked(AutomationService.supportsConcurrencyPools).mockImplementation(
+    (capabilities) =>
+      Boolean(capabilities?.features?.includes("concurrencyPools")),
+  );
+  vi.mocked(AutomationService.listConcurrencyPools).mockReset();
+  vi.mocked(AutomationService.listConcurrencyPools).mockResolvedValue({
+    items: [],
+  });
   vi.mocked(AutomationService.getAutomations).mockResolvedValue({
     automations: [okAutomation, brokenAutomation],
     total: 2,
@@ -1308,5 +1323,108 @@ describe("AutomationTemplates — manifest-declared templates page", () => {
     // Assert
     const nav = await screen.findByTestId("automations-navbar-desktop");
     expect(within(nav).getByText("Widget templates")).toBeInTheDocument();
+  });
+});
+
+describe("AutomationsList — concurrency pools entry point", () => {
+  const pool: ConcurrencyPool = {
+    id: "pool-1",
+    name: "ai-agents",
+    max_concurrent_runs: 4,
+    running_count: 1,
+    pending_count: 2,
+  };
+
+  const capabilitiesWithPools = {
+    ready: true,
+    features: ["automationDrafts", "concurrencyPools"],
+    triggerKinds: ["cron", "event"],
+    eventSources: [],
+    eventTypes: [],
+    triggers: {},
+  };
+
+  it("opens pool management from the org dashboard and returns focus on Escape", async () => {
+    // Arrange
+    const user = userEvent.setup();
+    vi.mocked(AutomationService.getCapabilities).mockResolvedValue(
+      capabilitiesWithPools,
+    );
+    vi.mocked(AutomationService.listConcurrencyPools).mockResolvedValue({
+      items: [pool],
+    });
+    renderAt("/automations", <AutomationsList />);
+
+    // Act
+    const trigger = await screen.findByTestId("automations-concurrency-pools");
+    expect(trigger).toHaveTextContent(I18nKey.AUTOMATIONS$POOL_TITLE);
+    // The list is only requested once the operator opens the management view.
+    expect(AutomationService.listConcurrencyPools).not.toHaveBeenCalled();
+    await user.click(trigger);
+
+    // Assert
+    expect(
+      await screen.findByRole("dialog", {
+        name: I18nKey.AUTOMATIONS$POOL_TITLE,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("concurrency-pool-row-pool-1"),
+    ).toBeInTheDocument();
+    expect(AutomationService.listConcurrencyPools).toHaveBeenCalledTimes(1);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("concurrency-pools-modal"),
+      ).not.toBeInTheDocument();
+    });
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it("hides pool management on an older backend without the capability", async () => {
+    // Arrange & Act — the default capabilities advertise automation drafts only.
+    renderAt("/automations", <AutomationsList />);
+    await screen.findByTestId("automation-card-a-ok");
+
+    // Assert
+    expect(
+      screen.queryByTestId("automations-concurrency-pools"),
+    ).not.toBeInTheDocument();
+    expect(AutomationService.listConcurrencyPools).not.toHaveBeenCalled();
+  });
+
+  it("hides pool management for a cloud member without manage_automations", async () => {
+    // Arrange
+    setRegisteredBackends([cloudBackend]);
+    setActiveSelection({ backendId: cloudBackend.id, orgId: "org-1" });
+    vi.mocked(getCloudOrganizations).mockResolvedValue({
+      items: [{ id: "org-1", name: "Team", is_personal: false }],
+      currentOrgId: "org-1",
+    });
+    vi.mocked(getCurrentCloudApiKey).mockResolvedValue({
+      orgId: null,
+      isLegacyKey: true,
+    });
+    vi.mocked(getCloudOrganizationMe).mockResolvedValue({
+      orgId: "org-1",
+      userId: "user-1",
+      role: "member",
+      permissions: ["view_automations"],
+    });
+    vi.mocked(AutomationService.getCapabilities).mockResolvedValue(
+      capabilitiesWithPools,
+    );
+
+    // Act
+    renderAt("/automations", <AutomationsList />);
+    await screen.findByTestId("automation-card-a-ok");
+
+    // Assert
+    expect(
+      screen.queryByTestId("automations-concurrency-pools"),
+    ).not.toBeInTheDocument();
+    expect(AutomationService.supportsConcurrencyPools).not.toHaveBeenCalled();
+    expect(AutomationService.listConcurrencyPools).not.toHaveBeenCalled();
   });
 });

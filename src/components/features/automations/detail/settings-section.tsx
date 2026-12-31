@@ -1,4 +1,4 @@
-import { CircleDollarSign, Factory, Users } from "lucide-react";
+import { CircleDollarSign, Factory, Layers, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { I18nKey } from "#/i18n/declaration";
 import type { Automation } from "#/types/automation";
@@ -18,6 +18,7 @@ import { ConfigField } from "./config-field";
 
 interface SettingsSectionProps {
   automation: Automation;
+  poolName?: string;
   /**
    * Identity the automation runs as: a person's email (or raw user id when
    * the email could not be resolved), or a service account's name (its raw id
@@ -56,6 +57,7 @@ interface SettingsSectionProps {
 /** How the automation runs, rather than what it does or when. */
 export function SettingsSection({
   automation,
+  poolName,
   runsAs,
   runsAsServiceAccount = false,
   createdBy,
@@ -97,6 +99,15 @@ export function SettingsSection({
             label={t(I18nKey.AUTOMATIONS$DETAIL$CREATED_BY)}
           >
             <span className="break-all">{createdBy}</span>
+          </ConfigField>
+        ) : null}
+
+        {poolName ? (
+          <ConfigField
+            icon={<Layers className="size-3.5" aria-hidden />}
+            label={t(I18nKey.AUTOMATIONS$POOL_LABEL)}
+          >
+            <span className="break-all">{poolName}</span>
           </ConfigField>
         ) : null}
 

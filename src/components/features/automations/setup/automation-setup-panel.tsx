@@ -69,6 +69,7 @@ import {
   isPendingAutomationSetupId,
   patchAutomationFormSession,
   setAutomationFormSessionMaxBudgetPerRun,
+  setAutomationFormSessionConcurrencyPoolId,
   setAutomationFormSessionSavedDraftRequestKey,
   setAutomationFormSessionRepositories,
   subscribeAutomationFormSession,
@@ -124,8 +125,17 @@ import {
   useFactories,
   useFactoriesSupported,
 } from "#/hooks/query/use-factories";
+import {
+  CONCURRENCY_POOLS_QUERY_KEY,
+  useConcurrencyPools,
+  useConcurrencyPoolsSupported,
+} from "#/hooks/query/use-concurrency-pools";
+import { ConcurrencyPoolsModal } from "#/components/features/automations/concurrency-pools-modal";
 import { useActiveBackend } from "#/contexts/active-backend-context";
-import { AUTOMATION_DETAIL_QUERY_KEY } from "#/hooks/query/use-automation-detail";
+import {
+  AUTOMATION_DETAIL_QUERY_KEY,
+  AUTOMATION_RUNS_QUERY_KEY,
+} from "#/hooks/query/use-automation-detail";
 import {
   AUTOMATIONS_QUERY_KEY,
   invalidateAutomationLists,
@@ -256,6 +266,7 @@ const AUTOMATION_SETUP_FIELD_RENDER_ORDER: AutomationSetupField[] = [
   "showTimeout",
   "timeoutSeconds",
   "runBudgetUsd",
+  "concurrencyPoolId",
 ];
 
 interface CustomWebhookFormState extends CustomWebhookSettings {
@@ -276,6 +287,7 @@ const NON_CHARACTER_STREAM_FIELDS = new Set<AutomationSetupField>([
   "time",
   "pluginList",
   "pluginConfig",
+  "concurrencyPoolId",
 ]);
 
 type StatusMessage = { kind: "success" | "error"; text: string } | null;
@@ -433,6 +445,7 @@ function buildInitialForm(
     showTimeout: form.showTimeout ?? false,
     timeoutSeconds: form.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS,
     runBudgetUsd: form.runBudgetUsd ?? "",
+    concurrencyPoolId: form.concurrencyPoolId ?? "",
   };
 }
 
@@ -674,7 +687,9 @@ const SETTINGS_SECTION_FIELDS: readonly AutomationSetupField[] = [
   "showTimeout",
   "timeoutSeconds",
   "runBudgetUsd",
+  "concurrencyPoolId",
 ];
+const POOL_HELP_ID = "automation-setup-pool-help";
 const RUN_BUDGET_HELP_ID = "automation-setup-run-budget-help";
 
 export function AutomationSetupPanel({
@@ -817,6 +832,13 @@ export function AutomationSetupPanel({
     isFactoriesSupported && canManage && !isEditingExisting;
   const factoriesQuery = useFactories({ enabled: showFactoryPicker });
   const factories = factoriesQuery.data;
+  // Concurrency pools belong to people who manage automations, and only a
+  // deployment that advertises them. Without either, the picker is hidden
+  // and no request carries a pool field.
+  const showPoolPicker = useConcurrencyPoolsSupported();
+  const poolsQuery = useConcurrencyPools({ enabled: showPoolPicker });
+  const pools = poolsQuery.data;
+  const [isPoolsModalOpen, setIsPoolsModalOpen] = useState(false);
   const [existingPluginSpec, setExistingPluginSpec] = useState(
     draft.existingPluginSpec,
   );
@@ -834,6 +856,11 @@ export function AutomationSetupPanel({
   );
   const [existingMaxBudgetPerRun, setExistingMaxBudgetPerRun] = useState(
     draft.existingMaxBudgetPerRun,
+  );
+  const [existingConcurrencyPoolId, setExistingConcurrencyPoolId] = useState(
+    () =>
+      draft.existingConcurrencyPoolId ??
+      (isEditingExisting ? (draft.form?.concurrencyPoolId ?? "") : ""),
   );
   const [canUpdateRepositories, setCanUpdateRepositories] = useState(
     draft.canUpdateRepositories ?? false,
@@ -877,11 +904,16 @@ export function AutomationSetupPanel({
     setCanUpdateRepositories(draft.canUpdateRepositories ?? false);
     setExistingEventTrigger(draft.existingEventTrigger);
     setExistingMaxBudgetPerRun(draft.existingMaxBudgetPerRun);
+    setExistingConcurrencyPoolId(
+      draft.existingConcurrencyPoolId ??
+        (isEditingExisting ? (draft.form?.concurrencyPoolId ?? "") : ""),
+    );
   }, [
     draft.existingRepositories,
     draft.canUpdateRepositories,
     draft.existingEventTrigger,
     draft.existingMaxBudgetPerRun,
+    draft.existingConcurrencyPoolId,
   ]);
 
   const updateConversationTags = useCallback(
@@ -991,6 +1023,9 @@ export function AutomationSetupPanel({
         setCanUpdateRepositories(next.canUpdateRepositories ?? false);
         setExistingEventTrigger(next.existingEventTrigger);
         setExistingMaxBudgetPerRun(next.existingMaxBudgetPerRun);
+        setExistingConcurrencyPoolId(
+          next.existingConcurrencyPoolId ?? nextForm.concurrencyPoolId ?? "",
+        );
         setExistingPluginSpec(next.existingPluginSpec);
         setForm(nextForm);
       })
@@ -1089,6 +1124,7 @@ export function AutomationSetupPanel({
     showTimeout,
     timeoutSeconds,
     runBudgetUsd,
+    concurrencyPoolId,
   } = form;
   const isEventSelectionMissing =
     triggerKind === "event" && parseAutomationEventKeys(eventKey).length === 0;
@@ -1521,6 +1557,20 @@ export function AutomationSetupPanel({
   } else if (runBudgetConflict && runBudget.kind !== "empty") {
     runBudgetError = t(I18nKey.AUTOMATION_SETUP$RUN_BUDGET_CONFLICT);
   }
+  const requestedPoolId = concurrencyPoolId.trim();
+  const savedConcurrencyPoolId = existingConcurrencyPoolId;
+  const poolSelectionKnown =
+    requestedPoolId === "" ||
+    (pools?.some((pool) => pool.id === requestedPoolId) ?? false);
+  const stalePoolSelection =
+    showPoolPicker &&
+    pools !== undefined &&
+    !poolsQuery.isError &&
+    !poolSelectionKnown;
+  const poolSelectionError = stalePoolSelection
+    ? t(I18nKey.AUTOMATIONS$POOL_SELECTION_INVALID)
+    : undefined;
+  const poolChanged = requestedPoolId !== savedConcurrencyPoolId;
   const buildPresetBody = (enabled: boolean): SetupRequestBody => {
     const trimmedPrompt = prompt.trim();
     const body: SetupRequestBody = {
@@ -1554,6 +1604,11 @@ export function AutomationSetupPanel({
     if (runBudgetApplies && runBudget.kind === "valid") {
       body.max_budget_per_run = runBudget.value;
     }
+    // A pool is sent only when the deployment supports pools and the person
+    // manages automations; an empty choice is left out on create.
+    if (showPoolPicker && requestedPoolId) {
+      body.concurrency_pool_id = requestedPoolId;
+    }
     return body;
   };
   const buildCustomBody = (
@@ -1580,6 +1635,9 @@ export function AutomationSetupPanel({
       ...(newAutomationFactoryId ? { factory_id: newAutomationFactoryId } : {}),
       ...(newAutomationIsPrivate ? { visibility: "private" } : {}),
       ...(newAutomationAllHandsMode ? { all_hands_mode: true } : {}),
+      ...(showPoolPicker && requestedPoolId
+        ? { concurrency_pool_id: requestedPoolId }
+        : {}),
     }) as SetupRequestBody;
   /**
    * The request body sent to a server-backed draft. Custom drafts reference a
@@ -1665,6 +1723,8 @@ export function AutomationSetupPanel({
       newAutomationAllHandsMode,
       runBudgetUsd,
       runBudgetApplies,
+      concurrencyPoolId,
+      showPoolPicker,
     ],
   );
   const isDraftDirty = savedDraftRequestKey
@@ -1817,6 +1877,10 @@ export function AutomationSetupPanel({
   };
   const validateRequiredFields = (): boolean => {
     if (isEventSelectionMissing) return false;
+    if (poolSelectionError) {
+      setStatusMessage({ kind: "error", text: poolSelectionError });
+      return false;
+    }
     const runBudgetProblem = runBudgetError ?? runBudgetNotice;
     if (runBudgetProblem) {
       setStatusMessage({ kind: "error", text: runBudgetProblem });
@@ -1878,7 +1942,13 @@ export function AutomationSetupPanel({
     return true;
   };
   const handleSaveDraft = async () => {
-    if (isEventSelectionMissing || runBudgetError || runBudgetBlocked) return;
+    if (
+      isEventSelectionMissing ||
+      runBudgetError ||
+      runBudgetBlocked ||
+      poolSelectionError
+    )
+      return;
     setIsSubmitting(true);
     setSaveState("saving");
     try {
@@ -2030,6 +2100,11 @@ export function AutomationSetupPanel({
           : t(I18nKey.AUTOMATION_SETUP$CREATED),
       );
       invalidateAutomationLists(queryClient);
+      if (showPoolPicker) {
+        queryClient.invalidateQueries({
+          queryKey: [...CONCURRENCY_POOLS_QUERY_KEY, backend.id, orgId],
+        });
+      }
       // The draft has been finalized into a real automation; drop the
       // persisted draft row so it does not linger as an incomplete setup.
       if (serverDraftId) {
@@ -2132,6 +2207,11 @@ export function AutomationSetupPanel({
     if (showRunBudget && runBudgetChanged && formRunBudget !== undefined) {
       body.max_budget_per_run = formRunBudget;
     }
+    // Only an actual change is sent: a pool id sets it and null detaches it.
+    // Leaving it out keeps the stored assignment.
+    if (showPoolPicker && poolChanged) {
+      body.concurrency_pool_id = requestedPoolId || null;
+    }
     const repositories = parseDelimitedList(repository, /[\n,]+/);
     if (
       repositoriesEditable &&
@@ -2154,6 +2234,7 @@ export function AutomationSetupPanel({
     // Budget text typed while the request is in flight is kept over the
     // response; untouched text still shows the budget the service holds.
     const sentRunBudgetText = runBudgetUsd;
+    const sentConcurrencyPoolId = requestedPoolId;
     try {
       if (!(await ensureCustomWebhookSource())) return;
       const updated = await AutomationService.updateAutomation(
@@ -2168,6 +2249,22 @@ export function AutomationSetupPanel({
         setAutomationFormSessionRepositories(conversationId, savedRepositories);
       }
       setExistingRepositories(savedRepositories);
+      if (showPoolPicker) {
+        const savedConcurrencyPoolIdValue = saved.concurrency_pool_id ?? "";
+        setExistingConcurrencyPoolId(savedConcurrencyPoolIdValue);
+        setForm((previous) =>
+          previous.concurrencyPoolId === sentConcurrencyPoolId
+            ? { ...previous, concurrencyPoolId: savedConcurrencyPoolIdValue }
+            : previous,
+        );
+        if (conversationId) {
+          setAutomationFormSessionConcurrencyPoolId(
+            conversationId,
+            savedConcurrencyPoolIdValue || null,
+            { untouchedConcurrencyPoolId: sentConcurrencyPoolId },
+          );
+        }
+      }
       setExistingMaxBudgetPerRun(saved.max_budget_per_run);
       // Show the budget the service now holds: an edit that left it out keeps
       // one someone else set, and the next save compares against it.
@@ -2190,10 +2287,25 @@ export function AutomationSetupPanel({
       }
       // The automation's page opens Edit from its cached copy, so replace that
       // copy with the saved automation before anything can reopen it.
-      const detailKey = [...AUTOMATION_DETAIL_QUERY_KEY, editingAutomationId];
-      queryClient.setQueriesData({ queryKey: detailKey }, saved);
+      const detailKey = [
+        ...AUTOMATION_DETAIL_QUERY_KEY,
+        editingAutomationId,
+        backend.id,
+        orgId,
+      ];
+      queryClient.setQueryData(detailKey, saved);
       queryClient.invalidateQueries({ queryKey: detailKey });
       queryClient.invalidateQueries({ queryKey: AUTOMATIONS_QUERY_KEY });
+      if (showPoolPicker && poolChanged) {
+        queryClient.invalidateQueries({
+          queryKey: [...AUTOMATION_RUNS_QUERY_KEY, editingAutomationId],
+          predicate: ({ queryKey }) =>
+            queryKey[3] === backend.id && queryKey[4] === orgId,
+        });
+        queryClient.invalidateQueries({
+          queryKey: [...CONCURRENCY_POOLS_QUERY_KEY, backend.id, orgId],
+        });
+      }
       setSaveState("saved");
       toast.success(t(I18nKey.AUTOMATIONS$EDIT_SUCCESS));
     } catch (error) {
@@ -2263,6 +2375,7 @@ export function AutomationSetupPanel({
     !isAgentFillingForm &&
     !isEventSelectionMissing &&
     !runBudgetBlocked &&
+    !poolSelectionError &&
     (!draftsSupported || (serverDraft !== null && !isDraftDirty));
 
   const renderToolbarActions = () => (
@@ -2298,6 +2411,7 @@ export function AutomationSetupPanel({
               isAgentFillingForm ||
               isEventSelectionMissing ||
               runBudgetBlocked ||
+              !!poolSelectionError ||
               (!!existingPluginSpec &&
                 (!pluginConfigEditable ||
                   parsePluginConfig(form.pluginConfig) === null))
@@ -2328,7 +2442,8 @@ export function AutomationSetupPanel({
               isSubmitting ||
               isAgentFillingForm ||
               isEventSelectionMissing ||
-              runBudgetBlocked
+              runBudgetBlocked ||
+              !!poolSelectionError
             }
             onClick={handleSaveDraft}
           >
@@ -2358,6 +2473,7 @@ export function AutomationSetupPanel({
               isAgentFillingForm ||
               isEventSelectionMissing ||
               runBudgetBlocked ||
+              !!poolSelectionError ||
               (!!initialDraft.templateId && kind === "prompt" && !prompt.trim())
             }
             aria-busy={isSubmitting}
@@ -3265,12 +3381,105 @@ export function AutomationSetupPanel({
                       ) : null}
                     </div>
                   ) : null}
+                  {showPoolPicker ? (
+                    <div className="flex flex-col gap-2">
+                      <Field
+                        label={t(I18nKey.AUTOMATIONS$POOL_LABEL)}
+                        errorText={
+                          poolSelectionError ??
+                          fieldError("concurrency_pool_id")
+                        }
+                      >
+                        <div className="relative">
+                          <select
+                            data-testid="automation-setup-concurrency-pool"
+                            value={concurrencyPoolId}
+                            disabled={poolsQuery.isLoading}
+                            aria-describedby={POOL_HELP_ID}
+                            onChange={(event) =>
+                              updateField(
+                                "concurrencyPoolId",
+                                event.target.value,
+                              )
+                            }
+                            className={cn(
+                              formControlFieldClassName,
+                              "appearance-none pr-8",
+                            )}
+                          >
+                            <option value="">
+                              {t(I18nKey.AUTOMATIONS$POOL_NONE)}
+                            </option>
+                            {/* The assigned pool stays selected while the
+                                list loads, fails, or the pool is gone. */}
+                            {requestedPoolId && !poolSelectionKnown ? (
+                              <option value={requestedPoolId}>
+                                {t(
+                                  poolsQuery.isLoading
+                                    ? I18nKey.HOME$LOADING
+                                    : I18nKey.AUTOMATIONS$POOL_UNAVAILABLE,
+                                )}
+                              </option>
+                            ) : null}
+                            {(pools ?? []).map((pool) => (
+                              <option key={pool.id} value={pool.id}>
+                                {`${pool.name} (${pool.max_concurrent_runs})`}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown
+                            className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted"
+                            aria-hidden
+                          />
+                        </div>
+                      </Field>
+                      <div className="flex items-start gap-2">
+                        <span
+                          id={POOL_HELP_ID}
+                          className="min-w-0 flex-1 text-xs text-muted"
+                        >
+                          {t(I18nKey.AUTOMATIONS$POOL_HELP)}
+                        </span>
+                        <BrandButton
+                          type="button"
+                          variant="secondary"
+                          testId="automation-setup-manage-pools"
+                          className={compactToolbarButtonClassName}
+                          onClick={() => setIsPoolsModalOpen(true)}
+                        >
+                          {t(I18nKey.AUTOMATIONS$POOL_MANAGE)}
+                        </BrandButton>
+                      </div>
+                      {poolsQuery.isError ? (
+                        <div
+                          role="alert"
+                          data-testid="automation-setup-pool-error"
+                          className="flex items-start gap-2"
+                        >
+                          <span className="min-w-0 flex-1 text-xs text-feedback-error">
+                            {t(I18nKey.AUTOMATIONS$POOL_LOAD_ERROR)}
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="automation-setup-pool-retry"
+                            onClick={() => void poolsQuery.refetch()}
+                            className={addOptionButtonClassName}
+                          >
+                            {t(I18nKey.BUTTON$RETRY)}
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               </SectionCard>
             </div>
           </div>
         </div>
       </div>
+      {isPoolsModalOpen ? (
+        <ConcurrencyPoolsModal onClose={() => setIsPoolsModalOpen(false)} />
+      ) : null}
     </>
   );
 }

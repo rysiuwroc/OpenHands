@@ -75,6 +75,11 @@ export interface Automation {
   name: string;
   /** The factory this automation belongs to, or null/absent when it has none. */
   factory_id?: string | null;
+  /**
+   * The concurrency pool whose shared limit this automation waits on, or
+   * null/absent when the service-wide limit alone governs its runs.
+   */
+  concurrency_pool_id?: string | null;
   trigger: AutomationTrigger;
   enabled: boolean;
   /** Backend automation lifecycle state. Prefer this over deprecated `enabled` when present. */
@@ -263,6 +268,30 @@ export interface AutomationsResponse {
   total: number;
 }
 
+/** A named shared concurrency limit (`GET /v1/concurrency-pools`). */
+export interface ConcurrencyPool {
+  id: string;
+  name: string;
+  max_concurrent_runs: number;
+  running_count: number;
+  pending_count: number;
+}
+
+export interface ConcurrencyPoolListResponse {
+  items: ConcurrencyPool[];
+}
+
+export interface ConcurrencyPoolCreateRequest {
+  name: string;
+  max_concurrent_runs: number;
+}
+
+/** Fields left out keep their saved value; null is not accepted. */
+export interface ConcurrencyPoolUpdateRequest {
+  name?: string;
+  max_concurrent_runs?: number;
+}
+
 /**
  * Mirrors the list endpoint's `run_as` query param: automations that run as
  * the caller (`me`), as another person (`others`), or as a service account
@@ -307,6 +336,13 @@ export interface AutomationRunStatusDetail {
   [key: string]: unknown;
 }
 
+/** Why a PENDING run waits: the full concurrency pool blocking its start. */
+export interface AutomationPoolWait {
+  name: string | null;
+  running_count: number | null;
+  max_concurrent_runs: number | null;
+}
+
 export interface AutomationRun {
   id: string;
   status: AutomationRunStatus;
@@ -345,6 +381,12 @@ export interface AutomationRun {
    * service older than phase reporting.
    */
   current_phase?: string | null;
+  /**
+   * Set on a PENDING run whose pool is full. Counts are null when the caller
+   * may read the run but not the pool's activity. Null/absent when no pool
+   * holds the run back, or once the run leaves PENDING.
+   */
+  pool_wait?: AutomationPoolWait | null;
   created_at?: string;
   started_at: string;
   completed_at: string | null;

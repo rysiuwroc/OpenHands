@@ -2,6 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router";
+import { createInstance } from "i18next";
+import { I18nextProvider } from "react-i18next";
+import translations from "#/i18n/translation.json";
+
+vi.unmock("react-i18next");
 
 import { ActivityLogItem } from "#/components/features/automations/detail/activity-log-item";
 import { AutomationRunStatus, type AutomationRun } from "#/types/automation";
@@ -380,6 +385,75 @@ describe("ActivityLogItem — run phase", () => {
 
   afterEach(() => {
     __resetActiveStoreForTests();
+  });
+
+  it("replaces a localized pool wait with the real phase on the same row", async () => {
+    const i18n = createInstance();
+    await i18n.init({
+      lng: "en",
+      resources: {
+        en: {
+          openhands: {
+            [I18nKey.AUTOMATIONS$POOL_WAIT]:
+              translations.AUTOMATIONS$POOL_WAIT.en,
+            [I18nKey.AUTOMATIONS$POOL_WAIT_GENERIC]:
+              translations.AUTOMATIONS$POOL_WAIT_GENERIC.en,
+          },
+        },
+      },
+    });
+    const tree = (run: AutomationRun) => (
+      <I18nextProvider i18n={i18n}>
+        <ActivityLogItem run={run} />
+      </I18nextProvider>
+    );
+    const pending = makeRun({
+      status: AutomationRunStatus.PENDING,
+      conversation_id: null,
+      bash_command_id: null,
+      completed_at: null,
+      pool_wait: { name: "Agents", running_count: 4, max_concurrent_runs: 2 },
+    });
+    const { rerender } = render(tree(pending));
+    expect(screen.getByTestId("run-phase")).toHaveTextContent(
+      "Waiting for capacity in Agents (4/2)",
+    );
+    rerender(
+      tree({
+        ...pending,
+        pool_wait: {
+          name: null,
+          running_count: null,
+          max_concurrent_runs: null,
+        },
+      }),
+    );
+    expect(screen.getByTestId("run-phase")).toHaveTextContent(
+      "Waiting for pool capacity",
+    );
+    rerender(
+      tree({
+        ...pending,
+        status: AutomationRunStatus.RUNNING,
+        current_phase: "Preparing environment",
+      }),
+    );
+    expect(screen.getByTestId("run-phase")).toHaveTextContent(
+      "Preparing environment",
+    );
+  });
+
+  it("keeps a cloud deferral's own phase without a pool signal", () => {
+    renderItem(
+      makeRun({
+        status: AutomationRunStatus.PENDING,
+        current_phase: "Waiting for a sandbox",
+        pool_wait: null,
+      }),
+    );
+    expect(screen.getByTestId("run-phase")).toHaveTextContent(
+      "Waiting for a sandbox",
+    );
   });
 
   it("shows the current_phase as the place of failure for a FAILED run", () => {

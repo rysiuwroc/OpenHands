@@ -150,6 +150,7 @@ describe("automation-setup-draft-service", () => {
     showTimeout: false,
     timeoutSeconds: "",
     runBudgetUsd: "",
+    concurrencyPoolId: "",
     kind: "prompt",
   };
 

@@ -140,6 +140,7 @@ const baseForm: AutomationSetupFormValues = {
   showTimeout: false,
   timeoutSeconds: "",
   runBudgetUsd: "",
+  concurrencyPoolId: "",
   kind: "prompt",
 };
 
@@ -322,5 +323,38 @@ describe("setupDraftFromServerDraft", () => {
 
     // Assert
     expect(form.runBudgetUsd).toBe("");
+  });
+
+  it("reopens a saved draft with its concurrency pool", () => {
+    // Arrange
+    const saved = {
+      ...baseSavedDraft,
+      draft: { prompt: "Triage issues", concurrency_pool_id: "pool-1" },
+    } satisfies AutomationDraftApiResponse;
+
+    // Act
+    const draft = setupDraftFromServerDraft(saved);
+    const form = formFromServerDraft(saved, baseForm);
+
+    // Assert
+    expect(draft.form?.concurrencyPoolId).toBe("pool-1");
+    expect(form.concurrencyPoolId).toBe("pool-1");
+  });
+
+  it("restores no concurrency pool from a saved draft without one", () => {
+    // Arrange
+    const saved = {
+      ...baseSavedDraft,
+      draft: { prompt: "Triage issues" },
+    } satisfies AutomationDraftApiResponse;
+
+    // Act
+    const form = formFromServerDraft(saved, {
+      ...baseForm,
+      concurrencyPoolId: "stale-selection",
+    });
+
+    // Assert
+    expect(form.concurrencyPoolId).toBe("");
   });
 });

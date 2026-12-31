@@ -48,7 +48,10 @@ const bundle = new Uint8Array([0x1f, 0x8b, 8, 0, 1, 2, 3, 250, 255, 0]);
 
 describe("automation export files", () => {
   it("round-trips a cron automation without server-assigned fields", () => {
-    const exported = serializeAutomation(cronAutomation);
+    const exported = serializeAutomation({
+      ...cronAutomation,
+      concurrency_pool_id: "7b431115-ad10-43cd-8b05-0184e0ea68e0",
+    });
 
     expect(exported).toEqual({
       version: 1,

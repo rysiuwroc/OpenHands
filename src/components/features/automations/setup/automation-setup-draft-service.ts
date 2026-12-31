@@ -150,6 +150,11 @@ export function setupDraftFromServerDraft(
     form.timeoutSeconds = String(body.timeout);
   }
   const savedRunBudget = getNumberField(body, "max_budget_per_run");
+  const savedConcurrencyPoolId = getStringField(body, "concurrency_pool_id");
+  if (savedConcurrencyPoolId !== undefined) {
+    form.concurrencyPoolId = savedConcurrencyPoolId;
+  }
+
   if (savedRunBudget !== undefined) {
     form.runBudgetUsd = formatRunBudgetInput(savedRunBudget);
   }
@@ -192,6 +197,7 @@ export function formFromServerDraft(
     name: saved.name ?? getStringField(body, "name") ?? base.name,
     runAsUserId: getStringField(body, "run_as_user_id") ?? "",
     factoryId: getStringField(body, "factory_id") ?? "",
+    concurrencyPoolId: getStringField(body, "concurrency_pool_id") ?? "",
     // Sent only for a private automation, so a draft without it keeps the
     // form's value: an edited automation's own visibility, or the default.
     visibility: body.visibility === "private" ? "private" : base.visibility,

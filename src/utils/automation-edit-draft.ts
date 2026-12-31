@@ -72,6 +72,7 @@ export function setupDraftFromAutomation(
     (plugin) => plugin.trim().length > 0,
   );
   const trigger = automation.trigger;
+  const concurrencyPoolId = automation.concurrency_pool_id ?? "";
   const form: AutomationSetupFormPatch = {
     kind,
     name: automation.name,
@@ -87,6 +88,7 @@ export function setupDraftFromAutomation(
     entrypoint: automation.entrypoint ?? "",
     setupScriptPath: automation.setup_script_path ?? "",
     runBudgetUsd: formatRunBudgetInput(automation.max_budget_per_run),
+    concurrencyPoolId,
     ...(trigger.type === "event"
       ? {
           triggerKind: "event" as const,
@@ -133,6 +135,9 @@ export function setupDraftFromAutomation(
     // service reports one and whether a save would leave a cap in place.
     ...(automation.max_budget_per_run !== undefined
       ? { existingMaxBudgetPerRun: automation.max_budget_per_run }
+      : {}),
+    ...(concurrencyPoolId
+      ? { existingConcurrencyPoolId: concurrencyPoolId }
       : {}),
     ...(kind === "custom" && automation.tarball_path
       ? { existingCustomTarballPath: automation.tarball_path }

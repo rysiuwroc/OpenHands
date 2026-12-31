@@ -79,6 +79,20 @@ export function ActivityLogItem({ run, automation }: ActivityLogItemProps) {
   const showNoConversationLabel =
     !hasConversation && !hasBashCommand && isTerminal;
   const showPhase = shouldShowRunPhase(run.status);
+  const wait = run.status === AutomationRunStatus.PENDING && run.pool_wait;
+  let phase = run.current_phase;
+  if (wait) {
+    phase =
+      wait.name &&
+      wait.running_count != null &&
+      wait.max_concurrent_runs != null
+        ? t(I18nKey.AUTOMATIONS$POOL_WAIT, {
+            name: wait.name,
+            running: wait.running_count,
+            limit: wait.max_concurrent_runs,
+          })
+        : t(I18nKey.AUTOMATIONS$POOL_WAIT_GENERIC);
+  }
   const [logsOpen, setLogsOpen] = useState(false);
   // The backend leaves started_at unset (epoch/zero) while a run is Pending
   // and only populates it once execution begins. Show the user's local time
@@ -123,12 +137,12 @@ export function ActivityLogItem({ run, automation }: ActivityLogItemProps) {
 
   const content = (
     <>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-20 flex-1">
         <div className="flex items-center gap-3">
           <time
             dateTime={effectiveStartedAt}
             title={formattedTimestamp}
-            className="text-sm tabular-nums text-content"
+            className="whitespace-nowrap text-sm tabular-nums text-content"
           >
             {formatRunTime(effectiveStartedAt, i18n.language)}
           </time>
@@ -142,7 +156,7 @@ export function ActivityLogItem({ run, automation }: ActivityLogItemProps) {
           <p className="mt-1 truncate text-xs text-muted">{display.summary}</p>
         ) : null}
       </div>
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 max-w-full items-center gap-2">
         {formattedCost && (
           <span
             data-testid="run-cost"
@@ -164,7 +178,7 @@ export function ActivityLogItem({ run, automation }: ActivityLogItemProps) {
           </span>
         )}
         {logsButton}
-        {showPhase && <RunPhase currentPhase={run.current_phase} wide />}
+        {showPhase && <RunPhase currentPhase={phase} wide />}
         <RunStatusBadge status={display.badgeStatus} />
       </div>
     </>
@@ -175,7 +189,7 @@ export function ActivityLogItem({ run, automation }: ActivityLogItemProps) {
       {hasConversation && run.conversation_id ? (
         <a
           href={getConversationUrl(run.conversation_id)}
-          className="flex items-center justify-between px-5 py-3 transition-colors cursor-pointer hover:bg-surface-raised focus:bg-surface-raised focus:outline-none"
+          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-5 py-3 transition-colors cursor-pointer hover:bg-surface-raised focus:bg-surface-raised focus:outline-none"
           aria-label={t(I18nKey.AUTOMATIONS$DETAIL$VIEW_CONVERSATION_FOR_RUN, {
             timestamp: formattedTimestamp,
           })}
@@ -183,7 +197,7 @@ export function ActivityLogItem({ run, automation }: ActivityLogItemProps) {
           {content}
         </a>
       ) : (
-        <div className="flex items-center justify-between px-5 py-3 cursor-default">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-5 py-3 cursor-default">
           {content}
         </div>
       )}

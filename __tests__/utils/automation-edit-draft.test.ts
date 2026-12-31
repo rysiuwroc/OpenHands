@@ -198,4 +198,27 @@ describe("setupDraftFromAutomation", () => {
       "existingMaxBudgetPerRun",
     );
   });
+
+  it("fills the concurrency pool and keeps the saved assignment", () => {
+    // Arrange
+    const saved = automation({
+      concurrency_pool_id: "pool-1",
+    } as Partial<Automation>);
+
+    // Act
+    const draft = setupDraftFromAutomation(saved);
+
+    // Assert
+    expect(draft.form?.concurrencyPoolId).toBe("pool-1");
+    expect(draft.existingConcurrencyPoolId).toBe("pool-1");
+  });
+
+  it("treats an unassigned automation as having no concurrency pool", () => {
+    // Act
+    const draft = setupDraftFromAutomation(automation());
+
+    // Assert
+    expect(draft.form?.concurrencyPoolId).toBe("");
+    expect(draft).not.toHaveProperty("existingConcurrencyPoolId");
+  });
 });

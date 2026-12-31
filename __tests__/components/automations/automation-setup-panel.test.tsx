@@ -5,6 +5,7 @@ import {
   act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -42,7 +43,10 @@ import { AUTOMATION_FORM_UPDATE_ACTION_KIND } from "#/constants/automation-form"
 import { AUTOMATION_SETUP_SHOW_AGENT_EVENT } from "#/components/features/automations/setup/automation-setup-agent-request";
 import { setupDraftFromAutomation } from "#/utils/automation-edit-draft";
 import { useDeploymentCapabilities } from "#/hooks/query/use-manifest-capabilities";
-import { AUTOMATION_DETAIL_QUERY_KEY } from "#/hooks/query/use-automation-detail";
+import {
+  AUTOMATION_DETAIL_QUERY_KEY,
+  AUTOMATION_RUNS_QUERY_KEY,
+} from "#/hooks/query/use-automation-detail";
 import { AUTOMATIONS_QUERY_KEY } from "#/hooks/query/use-automations";
 import { displayErrorToast } from "#/utils/custom-toast-handlers";
 import {
@@ -51,7 +55,10 @@ import {
   setRegisteredBackends,
 } from "#/api/backend-registry/active-store";
 import type { Backend } from "#/api/backend-registry/types";
-import { ActiveBackendProvider } from "#/contexts/active-backend-context";
+import {
+  ActiveBackendProvider,
+  useActiveBackend,
+} from "#/contexts/active-backend-context";
 import { server } from "#/mocks/node";
 import { http, HttpResponse } from "msw";
 import type { AutomationDraftApiResponse } from "#/manifests/types";
@@ -184,7 +191,23 @@ vi.mock("#/api/automation-service/automation-service.api", () => ({
     supportsAutomationDrafts: vi.fn(),
     supportsFactories: vi.fn(),
     listFactories: vi.fn(),
+    supportsConcurrencyPools: vi.fn(),
+    listConcurrencyPools: vi.fn(),
   },
+}));
+
+vi.mock("#/components/features/automations/concurrency-pools-modal", () => ({
+  ConcurrencyPoolsModal: ({ onClose }: { onClose: () => void }) => (
+    <div data-testid="concurrency-pools-modal">
+      <button
+        type="button"
+        data-testid="concurrency-pools-modal-close"
+        onClick={onClose}
+      >
+        close
+      </button>
+    </div>
+  ),
 }));
 
 vi.mock("#/hooks/use-send-message", () => ({
@@ -416,6 +439,12 @@ describe("AutomationSetupPanel", () => {
     vi.mocked(AutomationService.supportsAutomationDrafts).mockReturnValue(
       false,
     );
+    vi.mocked(AutomationService.supportsConcurrencyPools).mockReturnValue(
+      false,
+    );
+    vi.mocked(AutomationService.listConcurrencyPools).mockResolvedValue({
+      items: [],
+    } as never);
     vi.mocked(
       AgentServerConversationService.replaceConversationTags,
     ).mockImplementation(
@@ -5538,13 +5567,14 @@ describe("AutomationSetupPanel", () => {
       },
     });
     // The automation's page keeps its copy for five minutes and opens Edit from it.
+    const { backend, orgId } = renderHook(useActiveBackend).result.current;
     const detailKey = [
       ...AUTOMATION_DETAIL_QUERY_KEY,
       "auto-1",
-      "cloud",
-      "org-1",
+      backend.id,
+      orgId,
     ];
-    const listKey = [...AUTOMATIONS_QUERY_KEY, "cloud", "org-1"];
+    const listKey = [...AUTOMATIONS_QUERY_KEY, backend.id, orgId];
     queryClient.setQueryData(detailKey, savedReviewer());
     queryClient.setQueryData(listKey, { automations: [savedReviewer()] });
 
@@ -5863,37 +5893,34 @@ describe("AutomationSetupPanel", () => {
     it.each([
       { typed: "7.5", sent: 7.5 },
       { typed: "", sent: null },
-    ])(
-      "saves an edited budget of $typed as $sent",
-      async ({ typed, sent }) => {
-        // Arrange
-        vi.mocked(AutomationService.updateAutomation).mockResolvedValue(
-          savedReviewer({ max_budget_per_run: sent }),
-        );
-        const user = userEvent.setup();
-        renderOnCloud(
-          setupDraftFromAutomation(savedReviewer({ max_budget_per_run: 5 })),
-        );
-        const input = await screen.findByTestId("automation-setup-run-budget");
-        expect(input).toHaveValue("5");
+    ])("saves an edited budget of $typed as $sent", async ({ typed, sent }) => {
+      // Arrange
+      vi.mocked(AutomationService.updateAutomation).mockResolvedValue(
+        savedReviewer({ max_budget_per_run: sent }),
+      );
+      const user = userEvent.setup();
+      renderOnCloud(
+        setupDraftFromAutomation(savedReviewer({ max_budget_per_run: 5 })),
+      );
+      const input = await screen.findByTestId("automation-setup-run-budget");
+      expect(input).toHaveValue("5");
 
-        // Act
-        await user.clear(input);
-        if (typed) await user.type(input, typed);
-        await user.click(screen.getByTestId("automation-setup-save"));
+      // Act
+      await user.clear(input);
+      if (typed) await user.type(input, typed);
+      await user.click(screen.getByTestId("automation-setup-save"));
 
-        // Assert
-        await waitFor(() =>
-          expect(AutomationService.updateAutomation).toHaveBeenCalledWith(
-            "auto-1",
-            expect.objectContaining({ max_budget_per_run: sent }),
-          ),
-        );
-        expect(
-          getAutomationFormSession("conv-1")?.existingMaxBudgetPerRun,
-        ).toBe(sent);
-      },
-    );
+      // Assert
+      await waitFor(() =>
+        expect(AutomationService.updateAutomation).toHaveBeenCalledWith(
+          "auto-1",
+          expect.objectContaining({ max_budget_per_run: sent }),
+        ),
+      );
+      expect(getAutomationFormSession("conv-1")?.existingMaxBudgetPerRun).toBe(
+        sent,
+      );
+    });
 
     // An unrelated edit leaves the budget out, so it keeps whatever the
     // service holds now, even a cap someone else set since the editor opened.
@@ -5931,9 +5958,9 @@ describe("AutomationSetupPanel", () => {
         ).not.toBeInTheDocument();
         // The editor now shows the budget the service holds.
         await waitFor(() =>
-          expect(
-            screen.getByTestId("automation-setup-run-budget"),
-          ).toHaveValue("1"),
+          expect(screen.getByTestId("automation-setup-run-budget")).toHaveValue(
+            "1",
+          ),
         );
         expect(getAutomationFormSession("conv-1")?.form?.runBudgetUsd).toBe(
           "1",
@@ -6252,6 +6279,591 @@ describe("AutomationSetupPanel", () => {
           screen.queryByTestId("automation-setup-run-budget-notice"),
         ).not.toBeInTheDocument();
       });
+    });
+  });
+
+  describe("concurrency pools", () => {
+    const CONVERSATION = "pool-conv";
+    const poolOne = {
+      id: "pool-1",
+      name: "ai-agents",
+      max_concurrent_runs: 4,
+      running_count: 0,
+      pending_count: 0,
+    };
+    const poolTwo = {
+      id: "pool-2",
+      name: "ci-builders",
+      max_concurrent_runs: 2,
+      running_count: 0,
+      pending_count: 0,
+    };
+    const enablePools = (features: string[] = ["concurrencyPools"]) => {
+      vi.mocked(AutomationService.supportsConcurrencyPools).mockReturnValue(
+        true,
+      );
+      vi.mocked(useDeploymentCapabilities).mockReturnValue({
+        data: {
+          ready: true,
+          features,
+          triggerKinds: ["cron"],
+          eventSources: [],
+          eventTypes: [],
+          triggers: {},
+        },
+        isLoading: false,
+      } as never);
+    };
+    const savedWithPool = (concurrencyPoolId: string | null) =>
+      savedReviewer({ concurrency_pool_id: concurrencyPoolId });
+    const createBody = () =>
+      vi.mocked(AutomationService.createAutomationDraft).mock.calls[0][0];
+    const patchBody = (index = 0) =>
+      vi.mocked(AutomationService.updateAutomation).mock.calls[index][1];
+
+    beforeEach(() => {
+      clearAutomationFormSession(CONVERSATION);
+      enablePools();
+      vi.mocked(AutomationService.listConcurrencyPools).mockResolvedValue({
+        items: [poolOne, poolTwo],
+      } as never);
+    });
+
+    afterEach(() => {
+      clearAutomationFormSession(CONVERSATION);
+      permissionMocks.canManage = undefined;
+    });
+
+    it("hides the picker and sends no pool when the deployment does not advertise pools", async () => {
+      // Arrange
+      vi.mocked(AutomationService.supportsConcurrencyPools).mockReturnValue(
+        false,
+      );
+      vi.mocked(AutomationService.createAutomationDraft).mockResolvedValue({
+        id: "automation-1",
+      });
+      const user = userEvent.setup();
+      renderPanel(
+        {
+          prompt: "Review every pull request",
+          kind: "prompt",
+          form: { concurrencyPoolId: "pool-1" },
+        },
+        CONVERSATION,
+      );
+      await screen.findByTestId("automation-setup-create");
+
+      // Assert
+      expect(
+        screen.queryByTestId("automation-setup-concurrency-pool"),
+      ).not.toBeInTheDocument();
+      expect(AutomationService.listConcurrencyPools).not.toHaveBeenCalled();
+
+      // Act
+      await user.click(screen.getByTestId("automation-setup-create"));
+
+      // Assert
+      await waitFor(() =>
+        expect(AutomationService.createAutomationDraft).toHaveBeenCalled(),
+      );
+      expect(createBody()).not.toHaveProperty("concurrency_pool_id");
+    });
+
+    it("hides the picker and does not list pools without manage_automations", async () => {
+      // Arrange
+      permissionMocks.canManage = false;
+      renderPanel(
+        setupDraftFromAutomation(savedWithPool("pool-1")),
+        CONVERSATION,
+      );
+
+      // Assert
+      expect(
+        screen.queryByTestId("automation-setup-concurrency-pool"),
+      ).not.toBeInTheDocument();
+      expect(AutomationService.listConcurrencyPools).not.toHaveBeenCalled();
+    });
+
+    it("creates a prompt automation in the chosen pool and omits an empty choice", async () => {
+      // Arrange
+      vi.mocked(AutomationService.createAutomationDraft).mockResolvedValue({
+        id: "automation-1",
+      });
+      const user = userEvent.setup();
+      renderPanel(undefined, CONVERSATION);
+      const picker = await screen.findByTestId(
+        "automation-setup-concurrency-pool",
+      );
+      await screen.findByRole("option", { name: "ci-builders (2)" });
+      expect(picker).toHaveValue("");
+      expect(
+        screen.getByText(I18nKey.AUTOMATIONS$POOL_HELP),
+      ).toBeInTheDocument();
+
+      // Act: without a selection no pool field is sent.
+      await user.click(screen.getByTestId("automation-setup-create"));
+      await waitFor(() =>
+        expect(AutomationService.createAutomationDraft).toHaveBeenCalledTimes(
+          1,
+        ),
+      );
+      expect(createBody()).not.toHaveProperty("concurrency_pool_id");
+
+      // Act: a selection is sent.
+      await user.selectOptions(picker, "pool-2");
+      await user.click(screen.getByTestId("automation-setup-create"));
+
+      // Assert
+      await waitFor(() =>
+        expect(AutomationService.createAutomationDraft).toHaveBeenCalledTimes(
+          2,
+        ),
+      );
+      expect(
+        vi.mocked(AutomationService.createAutomationDraft).mock.calls[1][0],
+      ).toMatchObject({ concurrency_pool_id: "pool-2" });
+    });
+
+    it("sends the chosen pool when creating a custom bundle", async () => {
+      // Arrange
+      vi.mocked(AutomationService.uploadAutomationTarball).mockResolvedValue(
+        "oh-internal://uploads/custom-archive",
+      );
+      vi.mocked(AutomationService.createAutomationDraft).mockResolvedValue({
+        id: "automation-custom",
+      });
+      const user = userEvent.setup();
+      renderPanel(
+        { prompt: "", kind: "custom", form: { kind: "custom" } },
+        CONVERSATION,
+      );
+      const picker = await screen.findByTestId(
+        "automation-setup-concurrency-pool",
+      );
+      await screen.findByRole("option", { name: "ai-agents (4)" });
+
+      // Act
+      await user.selectOptions(picker, "pool-1");
+      await user.click(screen.getByTestId("automation-setup-create"));
+
+      // Assert
+      await waitFor(() =>
+        expect(AutomationService.createAutomationDraft).toHaveBeenCalledWith(
+          expect.objectContaining({ concurrency_pool_id: "pool-1" }),
+          "custom",
+        ),
+      );
+    });
+
+    it("saves a server draft with the chosen pool", async () => {
+      // Arrange
+      enablePools(["concurrencyPools", "automationDrafts"]);
+      vi.mocked(AutomationService.supportsAutomationDrafts).mockReturnValue(
+        true,
+      );
+      vi.mocked(AutomationService.createServerDraft).mockResolvedValue({
+        id: "draft-1",
+        endpoint: "/v1/preset/prompt",
+        name: "Review every pull request",
+        draft: {},
+        validationErrors: null,
+        dispatchable: true,
+        sourceAutomationId: null,
+        materializedAutomationId: null,
+        lastTestRunId: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      });
+      const user = userEvent.setup();
+      renderPanel(undefined, CONVERSATION);
+      const picker = await screen.findByTestId(
+        "automation-setup-concurrency-pool",
+      );
+      await screen.findByRole("option", { name: "ci-builders (2)" });
+
+      // Act
+      await user.selectOptions(picker, "pool-2");
+      await user.click(screen.getByTestId("automation-setup-save-draft"));
+
+      // Assert
+      await waitFor(() =>
+        expect(AutomationService.createServerDraft).toHaveBeenCalledWith(
+          expect.objectContaining({
+            draft: expect.objectContaining({
+              concurrency_pool_id: "pool-2",
+            }),
+          }),
+        ),
+      );
+    });
+
+    it("reopens a hydrated server draft with its saved pool selected", async () => {
+      // Arrange
+      vi.mocked(AutomationService.getServerDraft).mockResolvedValue({
+        id: "draft-pool",
+        endpoint: "/v1/preset/prompt",
+        name: "Saved pool draft",
+        draft: { prompt: "Saved pool draft", concurrency_pool_id: "pool-1" },
+        validationErrors: null,
+        dispatchable: true,
+        sourceAutomationId: null,
+        materializedAutomationId: null,
+        lastTestRunId: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      });
+      renderPanel(
+        {
+          prompt: "Saved pool draft",
+          kind: "prompt",
+          serverDraftId: "draft-pool",
+        },
+        CONVERSATION,
+      );
+
+      // Assert
+      const picker = await screen.findByTestId(
+        "automation-setup-concurrency-pool",
+      );
+      await screen.findByRole("option", { name: "ai-agents (4)" });
+      await waitFor(() => expect(picker).toHaveValue("pool-1"));
+    });
+
+    it("omits an unchanged pool and sends only real edits or a detach on save", async () => {
+      // Arrange
+      const saved = savedWithPool("pool-1");
+      vi.mocked(AutomationService.updateAutomation).mockImplementation(
+        async (_id, body) => {
+          const requested = body.concurrency_pool_id;
+          return savedReviewer({
+            concurrency_pool_id: requested === undefined ? "pool-1" : requested,
+          } as Partial<Automation>);
+        },
+      );
+      const user = userEvent.setup();
+      renderPanel(setupDraftFromAutomation(saved), CONVERSATION);
+      const picker = await screen.findByTestId(
+        "automation-setup-concurrency-pool",
+      );
+      await screen.findByRole("option", { name: "ai-agents (4)" });
+      expect(picker).toHaveValue("pool-1");
+
+      // Act: unchanged assignment is left out.
+      await user.click(screen.getByTestId("automation-setup-save"));
+      await waitFor(() =>
+        expect(AutomationService.updateAutomation).toHaveBeenCalledTimes(1),
+      );
+      expect(patchBody(0)).not.toHaveProperty("concurrency_pool_id");
+
+      // Act: changing to another pool sends its id.
+      await user.selectOptions(picker, "pool-2");
+      await user.click(screen.getByTestId("automation-setup-save"));
+      await waitFor(() =>
+        expect(AutomationService.updateAutomation).toHaveBeenCalledTimes(2),
+      );
+      expect(patchBody(1)).toMatchObject({ concurrency_pool_id: "pool-2" });
+
+      // Act: detaching sends null.
+      await user.selectOptions(picker, "");
+      await user.click(screen.getByTestId("automation-setup-save"));
+      await waitFor(() =>
+        expect(AutomationService.updateAutomation).toHaveBeenCalledTimes(3),
+      );
+      expect(patchBody(2)).toMatchObject({ concurrency_pool_id: null });
+    });
+
+    it("keeps a deleted assigned pool visible as unavailable until the person chooses", async () => {
+      // Arrange
+      const saved = savedWithPool("pool-gone");
+      vi.mocked(AutomationService.updateAutomation).mockResolvedValue(
+        savedWithPool(null),
+      );
+      const user = userEvent.setup();
+      renderPanel(setupDraftFromAutomation(saved), CONVERSATION);
+      const picker = await screen.findByTestId(
+        "automation-setup-concurrency-pool",
+      );
+      await screen.findByRole("option", { name: "ai-agents (4)" });
+
+      // Assert
+      expect(picker).toHaveValue("pool-gone");
+      expect(
+        within(picker).getByRole("option", {
+          name: I18nKey.AUTOMATIONS$POOL_UNAVAILABLE,
+        }),
+      ).toBeInTheDocument();
+      expect(screen.getByTestId("automation-setup-save")).toBeDisabled();
+      expect(
+        screen.getByText(I18nKey.AUTOMATIONS$POOL_SELECTION_INVALID),
+      ).toBeInTheDocument();
+
+      // Act
+      await user.selectOptions(picker, "");
+      await user.click(screen.getByTestId("automation-setup-save"));
+
+      // Assert
+      await waitFor(() =>
+        expect(AutomationService.updateAutomation).toHaveBeenCalledWith(
+          "auto-1",
+          expect.objectContaining({ concurrency_pool_id: null }),
+        ),
+      );
+    });
+
+    it("keeps the assigned pool through a list error and refreshes on retry", async () => {
+      // Arrange
+      vi.mocked(AutomationService.listConcurrencyPools).mockRejectedValueOnce(
+        new Error("offline"),
+      );
+      renderPanel(
+        setupDraftFromAutomation(savedWithPool("pool-1")),
+        CONVERSATION,
+      );
+      const picker = await screen.findByTestId(
+        "automation-setup-concurrency-pool",
+      );
+      const user = userEvent.setup();
+
+      // Assert: the error never silently drops the assignment.
+      expect(
+        await screen.findByTestId("automation-setup-pool-error"),
+      ).toHaveTextContent(I18nKey.AUTOMATIONS$POOL_LOAD_ERROR);
+      expect(picker).toHaveValue("pool-1");
+      expect(
+        within(picker).getByRole("option", {
+          name: I18nKey.AUTOMATIONS$POOL_UNAVAILABLE,
+        }),
+      ).toBeInTheDocument();
+      expect(screen.getByTestId("automation-setup-save")).toBeEnabled();
+
+      // Act
+      await user.click(screen.getByTestId("automation-setup-pool-retry"));
+
+      // Assert
+      await screen.findByRole("option", { name: "ai-agents (4)" });
+      expect(picker).toHaveValue("pool-1");
+      expect(
+        screen.queryByTestId("automation-setup-pool-error"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("keeps the assigned pool selected while the list loads", async () => {
+      // Arrange
+      let resolvePools: (value: {
+        items: (typeof poolOne)[];
+      }) => void = () => {};
+      vi.mocked(AutomationService.listConcurrencyPools).mockReturnValue(
+        new Promise((resolve) => {
+          resolvePools = resolve;
+        }) as never,
+      );
+      renderPanel(
+        setupDraftFromAutomation(savedWithPool("pool-1")),
+        CONVERSATION,
+      );
+      const picker = await screen.findByTestId(
+        "automation-setup-concurrency-pool",
+      );
+
+      // Assert
+      expect(picker).toBeDisabled();
+      expect(picker).toHaveValue("pool-1");
+      expect(
+        within(picker).getByRole("option", { name: I18nKey.HOME$LOADING }),
+      ).toBeInTheDocument();
+
+      // Act
+      resolvePools({ items: [poolOne] });
+
+      // Assert
+      await waitFor(() => expect(picker).toBeEnabled());
+      expect(picker).toHaveValue("pool-1");
+      expect(
+        screen.getByRole("option", { name: "ai-agents (4)" }),
+      ).toBeInTheDocument();
+    });
+
+    it("opens the pools manager without losing unsaved edits", async () => {
+      // Arrange
+      const user = userEvent.setup();
+      renderPanel(undefined, CONVERSATION);
+      const picker = await screen.findByTestId(
+        "automation-setup-concurrency-pool",
+      );
+      await screen.findByRole("option", { name: "ci-builders (2)" });
+      expect(
+        screen.queryByTestId("concurrency-pools-modal"),
+      ).not.toBeInTheDocument();
+      const nameInput = screen.getByTestId("automation-setup-name");
+      await user.clear(nameInput);
+      await user.type(nameInput, "Unsaved pool work");
+      await user.selectOptions(picker, "pool-2");
+
+      // Act
+      await user.click(screen.getByTestId("automation-setup-manage-pools"));
+
+      // Assert: the modal mounts and the form state is untouched.
+      expect(screen.getByTestId("concurrency-pools-modal")).toBeInTheDocument();
+      expect(nameInput).toHaveValue("Unsaved pool work");
+      expect(picker).toHaveValue("pool-2");
+
+      // Act
+      await user.click(screen.getByTestId("concurrency-pools-modal-close"));
+
+      // Assert
+      expect(
+        screen.queryByTestId("concurrency-pools-modal"),
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId("automation-setup-name")).toHaveValue(
+        "Unsaved pool work",
+      );
+      expect(
+        screen.getByTestId("automation-setup-concurrency-pool"),
+      ).toHaveValue("pool-2");
+    });
+
+    it("refreshes the pool, detail, list, and run history after a pool save", async () => {
+      // Arrange
+      const saved = savedWithPool("pool-1");
+      vi.mocked(AutomationService.updateAutomation).mockResolvedValue(
+        savedWithPool("pool-2"),
+      );
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const { backend, orgId } = renderHook(useActiveBackend).result.current;
+      const history = [
+        ...AUTOMATION_RUNS_QUERY_KEY,
+        "auto-1",
+        { limit: 20, offset: 0 },
+        backend.id,
+        orgId,
+      ];
+      const foreign = [...history.slice(0, -1), "another-org"];
+      const detail = [
+        ...AUTOMATION_DETAIL_QUERY_KEY,
+        "auto-1",
+        backend.id,
+        orgId,
+      ];
+      const pools = ["concurrency-pools", backend.id, orgId];
+      const list = [...AUTOMATIONS_QUERY_KEY, {}, backend.id, orgId];
+      for (const key of [history, foreign, list])
+        queryClient.setQueryData(key, {});
+      queryClient.setQueryData(detail, saved);
+      const user = userEvent.setup();
+      renderPanel(
+        setupDraftFromAutomation(saved),
+        CONVERSATION,
+        null,
+        queryClient,
+      );
+      const picker = await screen.findByTestId(
+        "automation-setup-concurrency-pool",
+      );
+      await screen.findByRole("option", { name: "ci-builders (2)" });
+
+      // Act
+      await user.selectOptions(picker, "pool-2");
+      await user.click(screen.getByTestId("automation-setup-save"));
+
+      // Assert
+      await waitFor(() =>
+        expect(queryClient.getQueryState(history)?.isInvalidated).toBe(true),
+      );
+      expect(queryClient.getQueryState(foreign)?.isInvalidated).toBe(false);
+      expect(queryClient.getQueryState(list)?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState(detail)?.isInvalidated).toBe(true);
+      expect(
+        queryClient.getQueryData<Automation>(detail)?.concurrency_pool_id,
+      ).toBe("pool-2");
+      await waitFor(() =>
+        expect(AutomationService.listConcurrencyPools).toHaveBeenCalledTimes(2),
+      );
+      expect(queryClient.getQueryData(pools)).toBeDefined();
+    });
+
+    it("shows the service's 409 reason and keeps the chosen pool after a rejected change", async () => {
+      // Arrange
+      vi.mocked(AutomationService.updateAutomation).mockRejectedValue(
+        axiosResponseError(409, {
+          detail: "Cannot change concurrency pool while runs are running",
+        }),
+      );
+      const user = userEvent.setup();
+      renderPanel(
+        setupDraftFromAutomation(savedWithPool("pool-1")),
+        CONVERSATION,
+      );
+      const picker = await screen.findByTestId(
+        "automation-setup-concurrency-pool",
+      );
+      await screen.findByRole("option", { name: "ci-builders (2)" });
+
+      // Act
+      await user.selectOptions(picker, "pool-2");
+      await user.click(screen.getByTestId("automation-setup-save"));
+
+      // Assert
+      await waitFor(() =>
+        expect(displayErrorToast).toHaveBeenCalledWith(
+          "Cannot change concurrency pool while runs are running",
+        ),
+      );
+      expect(picker).toHaveValue("pool-2");
+      expect(
+        screen.getByTestId("automation-setup-concurrency-pool"),
+      ).toHaveValue("pool-2");
+    });
+
+    it("shows the service's pool validation error next to the picker", async () => {
+      // Arrange
+      enablePools(["concurrencyPools", "automationDrafts"]);
+      vi.mocked(AutomationService.supportsAutomationDrafts).mockReturnValue(
+        true,
+      );
+      const rejected: AutomationDraftApiResponse = {
+        id: "draft-1",
+        endpoint: "/v1/preset/prompt",
+        name: "Review every pull request",
+        draft: {} as never,
+        validationErrors: [
+          {
+            field: "concurrency_pool_id",
+            code: "not_found",
+            message: "That concurrency pool no longer exists.",
+          },
+        ],
+        dispatchable: false,
+        sourceAutomationId: null,
+        materializedAutomationId: null,
+        lastTestRunId: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      };
+      vi.mocked(AutomationService.createServerDraft).mockResolvedValue(
+        rejected,
+      );
+      vi.mocked(AutomationService.updateServerDraft).mockResolvedValue(
+        rejected,
+      );
+      const user = userEvent.setup();
+      renderPanel(undefined, CONVERSATION);
+      const picker = await screen.findByTestId(
+        "automation-setup-concurrency-pool",
+      );
+      await screen.findByRole("option", { name: "ci-builders (2)" });
+
+      // Act
+      await user.selectOptions(picker, "pool-2");
+      await user.click(screen.getByTestId("automation-setup-save-draft"));
+
+      // Assert
+      await waitFor(() =>
+        expect(picker.closest("label")).toHaveTextContent(
+          "That concurrency pool no longer exists.",
+        ),
+      );
     });
   });
 });

@@ -52,6 +52,7 @@ vi.mock("#/api/automation-service/automation-service.api", () => ({
     listServerDrafts: vi.fn(),
     getCapabilities: vi.fn(),
     supportsAutomationDrafts: vi.fn(),
+    supportsConcurrencyPools: vi.fn(() => false),
     checkHealth: vi.fn(),
   },
 }));

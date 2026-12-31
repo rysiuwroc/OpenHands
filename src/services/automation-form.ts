@@ -16,9 +16,12 @@ export function handleAutomationFormUpdateAction(
   }
 
   // The agent may propose how an automation runs, but not what a run may
-  // spend: only the person sets a run budget.
-  const { runBudgetUsd: _runBudgetUsd, ...fields } =
-    action.fields as AutomationSetupFormPatch;
+  // spend or which concurrency pool it joins: only the person sets those.
+  const {
+    runBudgetUsd: _runBudgetUsd,
+    concurrencyPoolId: _concurrencyPoolId,
+    ...fields
+  } = action.fields as AutomationSetupFormPatch;
 
   return patchAutomationFormSession(conversationId, fields, {
     source: "agent",

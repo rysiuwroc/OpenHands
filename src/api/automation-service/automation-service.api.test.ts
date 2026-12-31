@@ -1818,6 +1818,178 @@ describe("AutomationService factories", () => {
   );
 });
 
+describe("AutomationService concurrency pools", () => {
+  const pool = {
+    id: "pool-1",
+    name: "ai-agents",
+    max_concurrent_runs: 4,
+    running_count: 2,
+    pending_count: 1,
+  };
+
+  beforeEach(() => {
+    setRegisteredBackends([localBackend]);
+    setActiveSelection({ backendId: localBackend.id });
+  });
+
+  afterEach(() => {
+    setActiveSelection(null);
+    setRegisteredBackends([]);
+    vi.clearAllMocks();
+  });
+
+  it("lists concurrency pools from the local automation backend", async () => {
+    localAxios.get.mockResolvedValueOnce({ data: { items: [pool] } });
+
+    await expect(AutomationService.listConcurrencyPools()).resolves.toEqual({
+      items: [pool],
+    });
+
+    expect(localAxios.get).toHaveBeenCalledWith(
+      "/api/automation/v1/concurrency-pools",
+    );
+  });
+
+  it("lists concurrency pools through the cloud proxy", async () => {
+    setRegisteredBackends([cloudBackend]);
+    setActiveSelection({ backendId: cloudBackend.id, orgId: "org-1" });
+    callCloudProxy.mockResolvedValueOnce({ items: [pool] });
+
+    await expect(AutomationService.listConcurrencyPools()).resolves.toEqual({
+      items: [pool],
+    });
+
+    expect(callCloudProxy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        backend: cloudBackend,
+        method: "GET",
+        path: "/api/automation/v1/concurrency-pools",
+      }),
+    );
+  });
+
+  it("creates a concurrency pool from a name and limit", async () => {
+    localAxios.post.mockResolvedValueOnce({ data: pool });
+
+    await expect(
+      AutomationService.createConcurrencyPool({
+        name: "ai-agents",
+        max_concurrent_runs: 4,
+      }),
+    ).resolves.toEqual(pool);
+
+    expect(localAxios.post).toHaveBeenCalledWith(
+      "/api/automation/v1/concurrency-pools",
+      { name: "ai-agents", max_concurrent_runs: 4 },
+    );
+  });
+
+  it("creates a concurrency pool through the cloud proxy", async () => {
+    setRegisteredBackends([cloudBackend]);
+    setActiveSelection({ backendId: cloudBackend.id, orgId: "org-1" });
+    callCloudProxy.mockResolvedValueOnce(pool);
+
+    await expect(
+      AutomationService.createConcurrencyPool({
+        name: "ai-agents",
+        max_concurrent_runs: 4,
+      }),
+    ).resolves.toEqual(pool);
+
+    expect(callCloudProxy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        backend: cloudBackend,
+        method: "POST",
+        path: "/api/automation/v1/concurrency-pools",
+        body: { name: "ai-agents", max_concurrent_runs: 4 },
+      }),
+    );
+  });
+
+  it("updates a concurrency pool with only the fields sent", async () => {
+    localAxios.patch.mockResolvedValueOnce({ data: pool });
+
+    await expect(
+      AutomationService.updateConcurrencyPool("pool/1", {
+        max_concurrent_runs: 2,
+      }),
+    ).resolves.toEqual(pool);
+
+    expect(localAxios.patch).toHaveBeenCalledWith(
+      "/api/automation/v1/concurrency-pools/pool%2F1",
+      { max_concurrent_runs: 2 },
+    );
+  });
+
+  it("updates a concurrency pool through the cloud proxy", async () => {
+    setRegisteredBackends([cloudBackend]);
+    setActiveSelection({ backendId: cloudBackend.id, orgId: "org-1" });
+    callCloudProxy.mockResolvedValueOnce(pool);
+
+    await expect(
+      AutomationService.updateConcurrencyPool("pool-1", { name: "Renamed" }),
+    ).resolves.toEqual(pool);
+
+    expect(callCloudProxy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        backend: cloudBackend,
+        method: "PATCH",
+        path: "/api/automation/v1/concurrency-pools/pool-1",
+        body: { name: "Renamed" },
+      }),
+    );
+  });
+
+  it("deletes a concurrency pool by encoded id", async () => {
+    localAxios.delete.mockResolvedValueOnce({ data: undefined });
+
+    await expect(
+      AutomationService.deleteConcurrencyPool("pool/1"),
+    ).resolves.toBeUndefined();
+
+    expect(localAxios.delete).toHaveBeenCalledWith(
+      "/api/automation/v1/concurrency-pools/pool%2F1",
+    );
+  });
+
+  it("deletes a concurrency pool through the cloud proxy", async () => {
+    setRegisteredBackends([cloudBackend]);
+    setActiveSelection({ backendId: cloudBackend.id, orgId: "org-1" });
+    callCloudProxy.mockResolvedValueOnce(undefined);
+
+    await expect(
+      AutomationService.deleteConcurrencyPool("pool-1"),
+    ).resolves.toBeUndefined();
+
+    expect(callCloudProxy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        backend: cloudBackend,
+        method: "DELETE",
+        path: "/api/automation/v1/concurrency-pools/pool-1",
+      }),
+    );
+  });
+
+  it.each([
+    [["automationDrafts", "concurrencyPools"], true],
+    [["factories"], false],
+    [undefined, false],
+  ])(
+    "reads concurrency pool support from capabilities %j",
+    (features, expected) => {
+      const capabilities = features ? { features } : undefined;
+
+      expect(
+        AutomationService.supportsConcurrencyPools(
+          capabilities as Parameters<
+            typeof AutomationService.supportsConcurrencyPools
+          >[0],
+        ),
+      ).toBe(expected);
+    },
+  );
+});
+
 describe("AutomationService key-value store reads", () => {
   const entry = {
     key: "state/last run",

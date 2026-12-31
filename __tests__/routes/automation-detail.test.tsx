@@ -52,6 +52,8 @@ vi.mock("#/api/automation-service/automation-service.api", () => ({
     setKvEntries: vi.fn(),
     changeRunAs: vi.fn(),
     supportsFactories: vi.fn(),
+    supportsConcurrencyPools: vi.fn(),
+    listConcurrencyPools: vi.fn(),
     listFactories: vi.fn(),
     getFactory: vi.fn(),
   },
@@ -233,6 +235,8 @@ beforeEach(() => {
   });
   vi.mocked(AutomationService.supportsFactories).mockReset();
   vi.mocked(AutomationService.supportsFactories).mockReturnValue(false);
+  vi.mocked(AutomationService.supportsConcurrencyPools).mockReturnValue(false);
+  vi.mocked(AutomationService.listConcurrencyPools).mockReset();
   vi.spyOn(
     experimentalFeaturesService,
     "listExperimentalFeatures",
@@ -1270,6 +1274,40 @@ describe("AutomationDetail — runs as a service account", () => {
     await waitFor(() => {
       expect(AutomationService.getAutomation).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it("shows a manager the assigned pool without the factories experiment", async () => {
+    vi.mocked(AutomationService.supportsConcurrencyPools).mockReturnValue(true);
+    vi.mocked(AutomationService.getAutomation).mockResolvedValue({
+      ...automation,
+      concurrency_pool_id: "pool-1",
+    });
+    vi.mocked(AutomationService.listConcurrencyPools).mockResolvedValue({
+      items: [
+        {
+          id: "pool-1",
+          name: "Build workers",
+          max_concurrent_runs: 2,
+          running_count: 1,
+          pending_count: 0,
+        },
+      ],
+    });
+    renderDetail();
+    expect(await screen.findByText("Build workers")).toBeInTheDocument();
+  });
+
+  it("never fetches pool usage for a non-manager who owns the automation", async () => {
+    permissionMocks.canManage = false;
+    vi.mocked(AutomationService.supportsConcurrencyPools).mockReturnValue(true);
+    vi.mocked(AutomationService.getAutomation).mockResolvedValue({
+      ...automation,
+      concurrency_pool_id: "pool-1",
+    });
+    renderDetail();
+    await screen.findByTestId("automation-settings-section");
+    expect(AutomationService.listConcurrencyPools).not.toHaveBeenCalled();
+    expect(screen.queryByText(I18nKey.AUTOMATIONS$POOL_LABEL)).toBeNull();
   });
 
   describe("changing the factory", () => {

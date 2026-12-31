@@ -73,6 +73,7 @@ const STRING_FIELDS = [
   "agentProfileId",
   "timeoutSeconds",
   "runBudgetUsd",
+  "concurrencyPoolId",
 ] as const satisfies readonly AutomationSetupField[];
 
 const sessions = new Map<string, AutomationSetupDraft>();
@@ -223,6 +224,10 @@ function normalizeDraft(value: AutomationSetupDraft): AutomationSetupDraft {
     typeof value.factoryId === "string" ? value.factoryId.trim() : "";
   const templateId =
     typeof value.templateId === "string" ? value.templateId.trim() : "";
+  const existingConcurrencyPoolId =
+    typeof value.existingConcurrencyPoolId === "string"
+      ? value.existingConcurrencyPoolId.trim()
+      : "";
   const appliedAgentEventIds = Array.isArray(value.appliedAgentEventIds)
     ? [
         ...new Set(
@@ -253,6 +258,7 @@ function normalizeDraft(value: AutomationSetupDraft): AutomationSetupDraft {
     ...(isStoredRunBudget(value.existingMaxBudgetPerRun)
       ? { existingMaxBudgetPerRun: value.existingMaxBudgetPerRun }
       : {}),
+    ...(existingConcurrencyPoolId ? { existingConcurrencyPoolId } : {}),
     ...(value.generatedEventKey === true ? { generatedEventKey: true } : {}),
     ...(typeof value.existingAllHandsMode === "boolean"
       ? { existingAllHandsMode: value.existingAllHandsMode }
@@ -342,6 +348,41 @@ export function setAutomationFormSessionMaxBudgetPerRun(
                   form: {
                     ...rest.form,
                     runBudgetUsd: formatRunBudgetInput(maxBudgetPerRun),
+                  },
+                }
+              : {}),
+          },
+    ),
+  );
+}
+
+/** Record an edited automation's concurrency pool after a save. */
+export function setAutomationFormSessionConcurrencyPoolId(
+  conversationId: string,
+  concurrencyPoolId: string | null | undefined,
+  options: { untouchedConcurrencyPoolId?: string } = {},
+) {
+  const existing = sessions.get(conversationId);
+  if (!existing) return;
+  const { existingConcurrencyPoolId: _previous, ...rest } = existing;
+  const reconcileText =
+    options.untouchedConcurrencyPoolId === undefined ||
+    (rest.form?.concurrencyPoolId ?? "") === options.untouchedConcurrencyPoolId;
+  const savedPoolId = concurrencyPoolId ?? "";
+  sessions.set(
+    conversationId,
+    normalizeDraft(
+      concurrencyPoolId === undefined
+        ? rest
+        : {
+            ...rest,
+            ...(savedPoolId ? { existingConcurrencyPoolId: savedPoolId } : {}),
+            // The form then compares the next save against what was saved.
+            ...(reconcileText
+              ? {
+                  form: {
+                    ...rest.form,
+                    concurrencyPoolId: savedPoolId,
                   },
                 }
               : {}),

@@ -82,6 +82,11 @@ vi.mock("#/hooks/use-automation-permissions", () => ({
   useAutomationCreatorFilterUserId: () => null,
 }));
 
+// Concurrency pools are off in this plain-list behavior suite.
+vi.mock("#/hooks/query/use-concurrency-pools", () => ({
+  useConcurrencyPoolsSupported: () => false,
+}));
+
 vi.mock("#/context/navigation-context", () => ({
   useNavigation: () => ({ navigate: mocks.navigate }),
 }));

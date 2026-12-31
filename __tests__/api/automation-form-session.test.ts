@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import {
   getAutomationFormSession,
+  setAutomationFormSessionConcurrencyPoolId,
   initializeAutomationFormSession,
   patchAutomationFormSession,
   setAutomationFormSessionMaxBudgetPerRun,
@@ -209,5 +210,74 @@ describe("automation form session", () => {
     expect(getAutomationFormSession("conv-1")).not.toHaveProperty(
       "existingMaxBudgetPerRun",
     );
+  });
+
+  it("keeps the selected concurrency pool and saved one through a field edit", () => {
+    // Arrange
+    initializeAutomationFormSession("conv-1", {
+      prompt: "Review PRs",
+      kind: "prompt",
+      editingAutomationId: "automation-1",
+      existingConcurrencyPoolId: "pool-1",
+      form: { concurrencyPoolId: "pool-1" },
+    });
+
+    // Act
+    patchAutomationFormSession(
+      "conv-1",
+      { name: "Reviewer" },
+      { source: "user" },
+    );
+
+    // Assert
+    const session = getAutomationFormSession("conv-1");
+    expect(session?.form?.concurrencyPoolId).toBe("pool-1");
+    expect(session?.existingConcurrencyPoolId).toBe("pool-1");
+  });
+
+  it("records a saved concurrency pool without replacing a selection changed since the save", () => {
+    // Arrange
+    initializeAutomationFormSession("conv-1", {
+      prompt: "Review PRs",
+      kind: "prompt",
+      existingConcurrencyPoolId: "pool-1",
+      form: { concurrencyPoolId: "pool-2" },
+    });
+
+    // Act: the selection moved after the request was sent, so it stays.
+    setAutomationFormSessionConcurrencyPoolId("conv-1", "pool-3", {
+      untouchedConcurrencyPoolId: "pool-3",
+    });
+    const edited = getAutomationFormSession("conv-1");
+    setAutomationFormSessionConcurrencyPoolId("conv-1", "pool-4", {
+      untouchedConcurrencyPoolId: "pool-2",
+    });
+    const untouched = getAutomationFormSession("conv-1");
+
+    // Assert
+    expect(edited?.form?.concurrencyPoolId).toBe("pool-2");
+    expect(edited?.existingConcurrencyPoolId).toBe("pool-3");
+    expect(untouched?.form?.concurrencyPoolId).toBe("pool-4");
+    expect(untouched?.existingConcurrencyPoolId).toBe("pool-4");
+  });
+
+  it("clears the saved concurrency pool when a save detaches it", () => {
+    // Arrange
+    initializeAutomationFormSession("conv-1", {
+      prompt: "Review PRs",
+      kind: "prompt",
+      existingConcurrencyPoolId: "pool-1",
+      form: { concurrencyPoolId: "pool-1" },
+    });
+
+    // Act
+    setAutomationFormSessionConcurrencyPoolId("conv-1", null, {
+      untouchedConcurrencyPoolId: "pool-1",
+    });
+    const detached = getAutomationFormSession("conv-1");
+
+    // Assert
+    expect(detached).not.toHaveProperty("existingConcurrencyPoolId");
+    expect(detached?.form?.concurrencyPoolId).toBe("");
   });
 });

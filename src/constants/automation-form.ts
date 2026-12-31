@@ -60,3 +60,10 @@ export const FACTORY_PAGE_SAMPLE_CARDS_FEATURE = "factoryPageSampleCards";
  * start a fresh conversation.
  */
 export const MAX_BUDGET_PER_RUN_FEATURE = "maxBudgetPerRun";
+
+/**
+ * The capabilities feature flag the automation service advertises when it
+ * serves concurrency pools (`/v1/concurrency-pools`, `concurrency_pool_id`
+ * on automations).
+ */
+export const CONCURRENCY_POOLS_FEATURE = "concurrencyPools";

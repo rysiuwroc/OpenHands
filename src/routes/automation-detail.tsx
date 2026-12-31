@@ -26,6 +26,10 @@ import { useActiveBackend } from "#/contexts/active-backend-context";
 import { useNavigation } from "#/context/navigation-context";
 import { factoryPath, withFactoryContext } from "#/constants/factories";
 import { useFactory, useFactoriesSupported } from "#/hooks/query/use-factories";
+import {
+  useConcurrencyPools,
+  useConcurrencyPoolsSupported,
+} from "#/hooks/query/use-concurrency-pools";
 import { useAllHandsModeEnabled } from "#/hooks/query/use-all-hands-mode-enabled";
 import { useFactoryContext } from "#/hooks/use-factory-context";
 import {
@@ -157,6 +161,18 @@ export default function AutomationDetail() {
   const keepAliveMutation = useUpdateAutomationKeepAlive();
   const changeRunAsMutation = useChangeRunAs();
   const { isSupported: isFactoriesSupported } = useFactoriesSupported();
+  const canSeePools = useConcurrencyPoolsSupported();
+  const poolId = automation?.concurrency_pool_id;
+  const pools = useConcurrencyPools({ enabled: !!poolId });
+  const poolName =
+    canSeePools && poolId
+      ? (pools.data?.find((pool) => pool.id === poolId)?.name ??
+        t(
+          pools.isLoading
+            ? I18nKey.HOME$LOADING
+            : I18nKey.AUTOMATIONS$POOL_UNAVAILABLE,
+        ))
+      : undefined;
   const isAllHandsModeEnabled = useAllHandsModeEnabled();
   const factoryQuery = useFactory(automation?.factory_id ?? "", {
     enabled: isFactoriesSupported,
@@ -444,6 +460,7 @@ export default function AutomationDetail() {
           </div>
           <SettingsSection
             automation={automation}
+            poolName={poolName}
             runsAs={runsAs}
             runsAsServiceAccount={runsAsService}
             createdBy={createdBy}

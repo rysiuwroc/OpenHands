@@ -1051,4 +1051,194 @@ describe("AutomationService", () => {
       );
     });
   });
+
+  describe("concurrency pools", () => {
+    const pool = {
+      id: "pool-1",
+      name: "ai-agents",
+      max_concurrent_runs: 4,
+      running_count: 2,
+      pending_count: 1,
+    };
+
+    it("lists concurrency pools from the local backend", async () => {
+      mockGet.mockResolvedValueOnce({ data: { items: [pool] } });
+
+      await expect(AutomationService.listConcurrencyPools()).resolves.toEqual({
+        items: [pool],
+      });
+
+      expect(mockGet).toHaveBeenCalledWith(
+        "/api/automation/v1/concurrency-pools",
+      );
+    });
+
+    it("lists concurrency pools through the cloud proxy", async () => {
+      mockGetActive.mockReturnValue({
+        backend: cloudBackend,
+        orgId: "org-1",
+      });
+      mockCallCloudProxy.mockResolvedValueOnce({ items: [pool] });
+
+      await expect(AutomationService.listConcurrencyPools()).resolves.toEqual({
+        items: [pool],
+      });
+
+      expect(mockCallCloudProxy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          backend: cloudBackend,
+          method: "GET",
+          path: "/api/automation/v1/concurrency-pools",
+          headers: expectedAutomationTelemetryHeaders,
+        }),
+      );
+    });
+
+    it("creates a concurrency pool locally", async () => {
+      mockPost.mockResolvedValueOnce({ data: pool });
+
+      await expect(
+        AutomationService.createConcurrencyPool({
+          name: "ai-agents",
+          max_concurrent_runs: 4,
+        }),
+      ).resolves.toEqual(pool);
+
+      expect(mockPost).toHaveBeenCalledWith(
+        "/api/automation/v1/concurrency-pools",
+        { name: "ai-agents", max_concurrent_runs: 4 },
+      );
+    });
+
+    it("creates a concurrency pool through the cloud proxy", async () => {
+      mockGetActive.mockReturnValue({
+        backend: cloudBackend,
+        orgId: "org-1",
+      });
+      mockCallCloudProxy.mockResolvedValueOnce(pool);
+
+      await expect(
+        AutomationService.createConcurrencyPool({
+          name: "ai-agents",
+          max_concurrent_runs: 4,
+        }),
+      ).resolves.toEqual(pool);
+
+      expect(mockCallCloudProxy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          backend: cloudBackend,
+          method: "POST",
+          path: "/api/automation/v1/concurrency-pools",
+          body: { name: "ai-agents", max_concurrent_runs: 4 },
+        }),
+      );
+    });
+
+    it("updates a concurrency pool locally without adding omitted fields", async () => {
+      mockPatch.mockResolvedValueOnce({ data: pool });
+
+      await expect(
+        AutomationService.updateConcurrencyPool("pool/1", {
+          max_concurrent_runs: 2,
+        }),
+      ).resolves.toEqual(pool);
+
+      expect(mockPatch).toHaveBeenCalledWith(
+        "/api/automation/v1/concurrency-pools/pool%2F1",
+        { max_concurrent_runs: 2 },
+      );
+    });
+
+    it("updates a concurrency pool through the cloud proxy", async () => {
+      mockGetActive.mockReturnValue({
+        backend: cloudBackend,
+        orgId: "org-1",
+      });
+      mockCallCloudProxy.mockResolvedValueOnce(pool);
+
+      await expect(
+        AutomationService.updateConcurrencyPool("pool-1", { name: "Renamed" }),
+      ).resolves.toEqual(pool);
+
+      expect(mockCallCloudProxy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          backend: cloudBackend,
+          method: "PATCH",
+          path: "/api/automation/v1/concurrency-pools/pool-1",
+          body: { name: "Renamed" },
+        }),
+      );
+    });
+
+    it("deletes a concurrency pool locally", async () => {
+      mockDelete.mockResolvedValueOnce({});
+
+      await expect(
+        AutomationService.deleteConcurrencyPool("pool/1"),
+      ).resolves.toBeUndefined();
+
+      expect(mockDelete).toHaveBeenCalledWith(
+        "/api/automation/v1/concurrency-pools/pool%2F1",
+      );
+    });
+
+    it("deletes a concurrency pool through the cloud proxy", async () => {
+      mockGetActive.mockReturnValue({
+        backend: cloudBackend,
+        orgId: "org-1",
+      });
+      mockCallCloudProxy.mockResolvedValueOnce(undefined);
+
+      await expect(
+        AutomationService.deleteConcurrencyPool("pool-1"),
+      ).resolves.toBeUndefined();
+
+      expect(mockCallCloudProxy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          backend: cloudBackend,
+          method: "DELETE",
+          path: "/api/automation/v1/concurrency-pools/pool-1",
+        }),
+      );
+    });
+
+    it.each([
+      [["concurrencyPools"], true],
+      [["factories"], false],
+      [undefined, false],
+    ])(
+      "reads concurrency pool support from capabilities %j",
+      (features, expected) => {
+        expect(
+          AutomationService.supportsConcurrencyPools(
+            features
+              ? ({ features } as Parameters<
+                  typeof AutomationService.supportsConcurrencyPools
+                >[0])
+              : undefined,
+          ),
+        ).toBe(expected);
+      },
+    );
+  });
+
+  it("forwards concurrency_pool_id on an automation update, including null", async () => {
+    mockPatch.mockResolvedValue({
+      data: { ...mockAutomation, concurrency_pool_id: "pool-1" },
+    });
+
+    await AutomationService.updateAutomation("1", {
+      concurrency_pool_id: "pool-1",
+    });
+    expect(mockPatch).toHaveBeenCalledWith("/api/automation/v1/1", {
+      concurrency_pool_id: "pool-1",
+    });
+
+    await AutomationService.updateAutomation("1", {
+      concurrency_pool_id: null,
+    });
+    expect(mockPatch).toHaveBeenLastCalledWith("/api/automation/v1/1", {
+      concurrency_pool_id: null,
+    });
+  });
 });

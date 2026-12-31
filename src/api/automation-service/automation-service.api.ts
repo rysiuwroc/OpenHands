@@ -21,6 +21,10 @@ import type {
   AutomationsResponse,
   AutomationRunsResponse,
   ChangeRunAsRequest,
+  ConcurrencyPool,
+  ConcurrencyPoolCreateRequest,
+  ConcurrencyPoolListResponse,
+  ConcurrencyPoolUpdateRequest,
 } from "#/types/automation";
 import axios from "axios";
 import {
@@ -85,6 +89,7 @@ import {
 } from "../client-source";
 import {
   AUTOMATION_DRAFTS_FEATURE,
+  CONCURRENCY_POOLS_FEATURE,
   FACTORIES_FEATURE,
   FACTORY_METRIC_CARD_READS_FEATURE,
   FACTORY_PAGE_CARD_DISPLAY_FEATURE,
@@ -1759,6 +1764,116 @@ class AutomationService {
     }
 
     await localAutomationAxios.delete(path);
+  }
+
+  /**
+   * The org's concurrency pools, ordered by name and id. Pools live under
+   * the automation list path (`/v1/concurrency-pools`), so they follow it
+   * rather than adding a manifest endpoint of their own.
+   */
+  static async listConcurrencyPools(): Promise<ConcurrencyPoolListResponse> {
+    const active = getActiveBackend().backend;
+    const path = `${AUTOMATION_BASE_PATH}${getAutomationEndpoint("list")}/concurrency-pools`;
+
+    if (active.kind === "cloud") {
+      return callCloudProxy<ConcurrencyPoolListResponse>({
+        backend: active,
+        method: "GET",
+        path,
+        headers: await buildAutomationRequestHeaders(),
+      });
+    }
+
+    const { data } =
+      await localAutomationAxios.get<ConcurrencyPoolListResponse>(path);
+    return data;
+  }
+
+  /**
+   * Create a concurrency pool (`POST /v1/concurrency-pools`). Needs
+   * `manage_automations`.
+   */
+  static async createConcurrencyPool(
+    input: ConcurrencyPoolCreateRequest,
+  ): Promise<ConcurrencyPool> {
+    const active = getActiveBackend().backend;
+    const path = `${AUTOMATION_BASE_PATH}${getAutomationEndpoint("list")}/concurrency-pools`;
+    const body: ConcurrencyPoolCreateRequest = {
+      name: input.name,
+      max_concurrent_runs: input.max_concurrent_runs,
+    };
+
+    if (active.kind === "cloud") {
+      return callCloudProxy<ConcurrencyPool>({
+        backend: active,
+        method: "POST",
+        path,
+        body,
+        headers: await buildAutomationRequestHeaders(),
+      });
+    }
+
+    const { data } = await localAutomationAxios.post<ConcurrencyPool>(
+      path,
+      body,
+    );
+    return data;
+  }
+
+  /**
+   * Change a concurrency pool's name or limit
+   * (`PATCH /v1/concurrency-pools/{pool_id}`). Needs `manage_automations`.
+   */
+  static async updateConcurrencyPool(
+    id: string,
+    patch: ConcurrencyPoolUpdateRequest,
+  ): Promise<ConcurrencyPool> {
+    const active = getActiveBackend().backend;
+    const path = `${AUTOMATION_BASE_PATH}${getAutomationEndpoint("list")}/concurrency-pools/${encodeURIComponent(id)}`;
+
+    if (active.kind === "cloud") {
+      return callCloudProxy<ConcurrencyPool>({
+        backend: active,
+        method: "PATCH",
+        path,
+        body: patch,
+        headers: await buildAutomationRequestHeaders(),
+      });
+    }
+
+    const { data } = await localAutomationAxios.patch<ConcurrencyPool>(
+      path,
+      patch,
+    );
+    return data;
+  }
+
+  /**
+   * Delete a concurrency pool. Needs `manage_automations`. The service
+   * answers 409 while an automation or a run still holds it.
+   */
+  static async deleteConcurrencyPool(id: string): Promise<void> {
+    const active = getActiveBackend().backend;
+    const path = `${AUTOMATION_BASE_PATH}${getAutomationEndpoint("list")}/concurrency-pools/${encodeURIComponent(id)}`;
+
+    if (active.kind === "cloud") {
+      await callCloudProxy<unknown>({
+        backend: active,
+        method: "DELETE",
+        path,
+        headers: await buildAutomationRequestHeaders(),
+      });
+      return;
+    }
+
+    await localAutomationAxios.delete(path);
+  }
+
+  /** Whether the active deployment advertises concurrency pools. */
+  static supportsConcurrencyPools(
+    capabilities: DeploymentCapabilities | null | undefined,
+  ): boolean {
+    return Boolean(capabilities?.features?.includes(CONCURRENCY_POOLS_FEATURE));
   }
 
   /** Whether the active deployment advertises factories. */

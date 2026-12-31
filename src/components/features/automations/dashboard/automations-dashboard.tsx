@@ -1,5 +1,5 @@
 import { useState, useMemo, useCallback, type ReactNode } from "react";
-import { Pencil, RefreshCw, Trash2 } from "lucide-react";
+import { Gauge, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { I18nKey } from "#/i18n/declaration";
@@ -22,6 +22,7 @@ import {
 } from "#/hooks/query/use-automations";
 import { useAutomationHealth } from "#/hooks/query/use-automation-health";
 import { useFactoriesSupported } from "#/hooks/query/use-factories";
+import { useConcurrencyPoolsSupported } from "#/hooks/query/use-concurrency-pools";
 import {
   PENDING_AUTOMATION_SETUP_ID,
   initializeAutomationFormSession,
@@ -56,6 +57,7 @@ import { ShowFactoryAutomationsToggle } from "#/components/features/factories/sh
 import { ErrorState } from "#/components/features/automations/error-state";
 import { BackendNotConfigured } from "#/components/features/automations/backend-not-configured";
 import { ChangeAutomationFactoryModal } from "#/components/features/automations/change-automation-factory-modal";
+import { ConcurrencyPoolsModal } from "#/components/features/automations/concurrency-pools-modal";
 import { DeleteConfirmationModal } from "#/components/features/automations/delete-confirmation-modal";
 import { useOpenAutomationEditor } from "#/hooks/use-open-automation-editor";
 import { useStartAutomationSetup } from "#/hooks/use-start-automation-setup";
@@ -368,6 +370,7 @@ export function AutomationsDashboard({
   const { startSetup } = useStartAutomationSetup({ factoryId });
   const [importSpec, setImportSpec] = useState<AutomationSpec | null>(null);
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isPoolsOpen, setIsPoolsOpen] = useState(false);
 
   const active = useActiveBackend();
   const { navigate } = useNavigation();
@@ -404,6 +407,7 @@ export function AutomationsDashboard({
   // first request from listing them, only to hide them a moment later.
   const { isLoading: isFactoriesLoading, isSupported: isFactoriesSupported } =
     useFactoriesSupported();
+  const isConcurrencyPoolsSupported = useConcurrencyPoolsSupported();
   const canChangeFactory = isFactoriesSupported && canManage;
   const canHideFactoryAutomations =
     factoryId === undefined && isFactoriesSupported;
@@ -896,7 +900,7 @@ export function AutomationsDashboard({
             {interfaceCopy.listSubtitle}
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap justify-end gap-2">
+        <div className="flex max-w-full flex-wrap justify-end gap-2">
           {/* Git sync is org-level config, so a factory's view omits it. It
               follows manage_automations (admins/owners) on every backend kind,
               not the local-only edit gate. */}
@@ -910,6 +914,20 @@ export function AutomationsDashboard({
               startContent={<RefreshCw className="size-4" aria-hidden />}
             >
               {t(I18nKey.AUTOMATIONS$GIT_SYNC$NAV_BUTTON)}
+            </BrandButton>
+          )}
+          {/* Concurrency pools are org-level config too; the hook also
+              requires manage_automations and the service capability. */}
+          {factoryId === undefined && isConcurrencyPoolsSupported && (
+            <BrandButton
+              type="button"
+              variant="secondary"
+              testId="automations-concurrency-pools"
+              className="whitespace-nowrap"
+              onClick={() => setIsPoolsOpen(true)}
+              startContent={<Gauge className="size-4" aria-hidden />}
+            >
+              {t(I18nKey.AUTOMATIONS$POOL_TITLE)}
             </BrandButton>
           )}
           {/* Putting an automation in a factory needs manage_automations. */}
@@ -1126,6 +1144,10 @@ export function AutomationsDashboard({
           automation={changeFactoryTarget}
           onClose={() => setChangeFactoryTarget(null)}
         />
+      ) : null}
+
+      {isPoolsOpen ? (
+        <ConcurrencyPoolsModal onClose={() => setIsPoolsOpen(false)} />
       ) : null}
 
       <DeleteConfirmationModal

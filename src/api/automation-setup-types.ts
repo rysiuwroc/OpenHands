@@ -47,6 +47,8 @@ export interface AutomationSetupFormValues {
   timeoutSeconds: string;
   /** Run budget in USD as typed; empty means none. */
   runBudgetUsd: string;
+  /** Concurrency pool the automation runs in; empty means none. */
+  concurrencyPoolId: string;
 }
 
 export type AutomationSetupField = keyof AutomationSetupFormValues;
@@ -102,6 +104,11 @@ export interface AutomationSetupDraft {
    * service did not report one, so the form neither shows nor sends it.
    */
   existingMaxBudgetPerRun?: number | null;
+  /**
+   * The edited automation's saved concurrency pool, empty when it has none.
+   * Absent for a new automation, or when the service did not report one.
+   */
+  existingConcurrencyPoolId?: string;
   /**
    * The form's event key is the GitHub default the setup form generated,
    * not one a person or the agent chose or a saved event trigger stored.

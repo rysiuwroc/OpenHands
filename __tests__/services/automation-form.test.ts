@@ -194,4 +194,30 @@ describe("handleAutomationFormUpdateAction", () => {
     expect(result.applied).toEqual(["name"]);
     expect(getAutomationFormSession("conv-1")?.form?.runBudgetUsd).toBe("5");
   });
+
+  it("never lets the agent set a concurrency pool", () => {
+    // Arrange
+    initializeAutomationFormSession("conv-1", {
+      prompt: "Review PRs",
+      kind: "prompt",
+      form: { concurrencyPoolId: "pool-1" },
+    });
+
+    // Act
+    const result = handleAutomationFormUpdateAction(
+      {
+        kind: AUTOMATION_FORM_UPDATE_ACTION_KIND,
+        fields: { name: "Reviewer", concurrencyPoolId: "pool-2" },
+        overwrite_user_edits: true,
+      },
+      "conv-1",
+      "event-pool",
+    );
+
+    // Assert
+    expect(result.applied).toEqual(["name"]);
+    expect(getAutomationFormSession("conv-1")?.form?.concurrencyPoolId).toBe(
+      "pool-1",
+    );
+  });
 });
